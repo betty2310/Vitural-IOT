@@ -1,0 +1,5 @@
+# Secrets — the real .env holds provisioning credentials and the access token
+.env
+
+# Build artifacts
+/bin/
