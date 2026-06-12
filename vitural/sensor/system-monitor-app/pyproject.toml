@@ -1,0 +1,10 @@
+[project]
+name = "system-monitor-app"
+version = "0.1.0"
+description = "MQTT publisher that sends host system information."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "paho-mqtt>=2.1.0",
+    "psutil>=7.0.0",
+]
