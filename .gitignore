@@ -1,5 +1,6 @@
-# Secrets — the real .env holds provisioning credentials and the access token
+# Secrets — the real .env holds provisioning credentials
 .env
+.device-tokens.json
 
 # Build artifacts
 /bin/

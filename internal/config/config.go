@@ -25,13 +25,17 @@ type Config struct {
 	DeviceName      string        // name the device registers itself under
 	ProvisionKey    string        // device-profile provisioning key
 	ProvisionSecret string        // device-profile provisioning secret
-	AccessToken     string        // device access token; empty until provisioned
+	AccessToken     string        // optional device access token; if empty, provisioning supplies one in memory
 	Interval        time.Duration // delay between telemetry messages
 }
 
 // Load reads the .env file at path (if present) and builds a Config from the
-// environment. Variables already exported in the shell take precedence.
+// environment. Variables already exported in the shell take precedence. The
+// access token is intentionally read only from the shell environment so the
+// device does not depend on token state persisted in .env.
 func Load(path string) (*Config, error) {
+	accessToken := os.Getenv("TB_ACCESS_TOKEN")
+
 	// Ignore a missing .env file: everything may come from real env vars.
 	_ = godotenv.Load(path)
 
@@ -43,7 +47,7 @@ func Load(path string) (*Config, error) {
 		DeviceName:      getenv("TB_DEVICE_NAME", "my-device-01"),
 		ProvisionKey:    os.Getenv("TB_PROVISION_KEY"),
 		ProvisionSecret: os.Getenv("TB_PROVISION_SECRET"),
-		AccessToken:     os.Getenv("TB_ACCESS_TOKEN"),
+		AccessToken:     accessToken,
 	}
 
 	interval, err := time.ParseDuration(getenv("TELEMETRY_INTERVAL", "2s"))
@@ -56,35 +60,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("invalid TB_TRANSPORT %q: must be %q or %q", cfg.Transport, TransportMQTT, TransportHTTP)
 	}
 
-	if cfg.AccessToken == "" && (cfg.ProvisionKey == "" || cfg.ProvisionSecret == "") {
-		return nil, fmt.Errorf("no TB_ACCESS_TOKEN and no TB_PROVISION_KEY/TB_PROVISION_SECRET: set provisioning credentials in %s", path)
-	}
-
 	return cfg, nil
-}
-
-// SaveAccessToken persists the token back into the .env file so the device
-// provisions only once and reuses the same identity on every later run.
-func SaveAccessToken(path, token string) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
-	}
-
-	lines := strings.Split(string(raw), "\n")
-	replaced := false
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "TB_ACCESS_TOKEN=") {
-			lines[i] = "TB_ACCESS_TOKEN=" + token
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		lines = append(lines, "TB_ACCESS_TOKEN="+token)
-	}
-
-	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600)
 }
 
 func getenv(key, fallback string) string {

@@ -33,6 +33,10 @@ func NewMQTT(host, port, deviceName, accessToken string) (*MQTT, error) {
 	return &MQTT{client: client}, nil
 }
 
+// Client exposes the underlying MQTT connection for device features that must
+// share the same ThingsBoard device session, such as server-side RPC.
+func (m *MQTT) Client() mqtt.Client { return m.client }
+
 func (m *MQTT) Name() string { return "mqtt" }
 
 // Send publishes one JSON payload to the device telemetry topic.
