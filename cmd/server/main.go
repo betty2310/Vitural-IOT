@@ -21,10 +21,12 @@ import (
 )
 
 const (
-	envFile          = ".env"
-	defaultBaseURL   = "https://thingsboard.cloud"
-	defaultRPCMethod = "doHello"
-	emptyRPCParams   = "{}"
+	envFile             = ".env"
+	defaultBaseURL      = "https://thingsboard.cloud"
+	defaultOneWayMethod = "setLight"
+	defaultTwoWayMethod = "sayHelloWorld"
+	defaultOneWayParams = "true"
+	emptyRPCParams      = "{}"
 )
 
 func main() {
@@ -64,7 +66,7 @@ func parseCLI(args []string) (cliOptions, error) {
 	flags.IntVar(&opts.pageSize, "page-size", 100, "maximum number of tenant devices to list")
 	flags.StringVar(&opts.deviceID, "device-id", "", "send without the interactive device selector")
 	flags.StringVar(&opts.mode, "mode", thingsboard.RPCModeTwoWay, "RPC mode: twoway or oneway")
-	flags.StringVar(&opts.method, "method", defaultRPCMethod, "RPC method to send")
+	flags.StringVar(&opts.method, "method", "", "RPC method to send (default: sayHelloWorld for twoway, setLight for oneway)")
 	flags.StringVar(&opts.params, "params", "", "RPC params as JSON; empty sends {}")
 
 	if err := flags.Parse(args); err != nil {
@@ -78,9 +80,6 @@ func parseCLI(args []string) (cliOptions, error) {
 	}
 	if opts.mode != thingsboard.RPCModeOneWay && opts.mode != thingsboard.RPCModeTwoWay {
 		return cliOptions{}, fmt.Errorf("mode must be %q or %q", thingsboard.RPCModeTwoWay, thingsboard.RPCModeOneWay)
-	}
-	if strings.TrimSpace(opts.method) == "" {
-		return cliOptions{}, fmt.Errorf("method cannot be empty")
 	}
 	if _, err := parseJSON(opts.params); err != nil {
 		return cliOptions{}, fmt.Errorf("params: %w", err)
@@ -135,9 +134,27 @@ func run(args []string) error {
 	return nil
 }
 
+// resolveRPCInputs fills the mode-dependent defaults: setLight for one-way,
+// sayHelloWorld for two-way, and params "true" when setLight gets no params.
+func resolveRPCInputs(mode, method, params string) (string, string) {
+	method = strings.TrimSpace(method)
+	if method == "" {
+		if mode == thingsboard.RPCModeOneWay {
+			method = defaultOneWayMethod
+		} else {
+			method = defaultTwoWayMethod
+		}
+	}
+	if strings.TrimSpace(params) == "" && method == defaultOneWayMethod {
+		params = defaultOneWayParams
+	}
+	return method, params
+}
+
 func chooseRPC(ctx context.Context, client *thingsboard.Client, cfg cliOptions) (rpcChoice, error) {
 	if strings.TrimSpace(cfg.deviceID) != "" {
-		params, err := parseJSON(cfg.params)
+		method, paramsText := resolveRPCInputs(cfg.mode, cfg.method, cfg.params)
+		params, err := parseJSON(paramsText)
 		if err != nil {
 			return rpcChoice{}, err
 		}
@@ -147,7 +164,7 @@ func chooseRPC(ctx context.Context, client *thingsboard.Client, cfg cliOptions) 
 				Name: strings.TrimSpace(cfg.deviceID),
 			},
 			mode:   cfg.mode,
-			method: strings.TrimSpace(cfg.method),
+			method: method,
 			params: params,
 		}, nil
 	}
@@ -224,18 +241,20 @@ func promptRPCChoice(devices []thingsboard.Device) (rpcChoice, error) {
 		return rpcChoice{}, err
 	}
 
-	method := defaultRPCMethod
+	defaultMethod, _ := resolveRPCInputs(mode, "", "")
+	method := defaultMethod
 	if err := survey.AskOne(&survey.Input{
 		Message: "RPC method:",
-		Default: defaultRPCMethod,
+		Default: defaultMethod,
 	}, &method, survey.WithValidator(survey.Required)); err != nil {
 		return rpcChoice{}, err
 	}
 
-	paramsText := ""
+	method, defaultParams := resolveRPCInputs(mode, method, "")
+	paramsText := defaultParams
 	if err := survey.AskOne(&survey.Input{
 		Message: "RPC params JSON:",
-		Default: "",
+		Default: defaultParams,
 	}, &paramsText, survey.WithValidator(validateJSON)); err != nil {
 		return rpcChoice{}, err
 	}
@@ -247,7 +266,7 @@ func promptRPCChoice(devices []thingsboard.Device) (rpcChoice, error) {
 	return rpcChoice{
 		device: byLabel[selectedLabel],
 		mode:   mode,
-		method: strings.TrimSpace(method),
+		method: method,
 		params: params,
 	}, nil
 }

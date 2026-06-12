@@ -1,6 +1,8 @@
-// Command device is a virtual IoT device for Lab 1 (IT6130):
-// it provisions itself on ThingsBoard over MQTT, then streams simulated
-// telemetry over MQTT or HTTP, selected by the TB_TRANSPORT env variable.
+// Command device is a virtual IoT device for Labs 1 and 2 (IT6130):
+// it provisions itself on ThingsBoard over MQTT, streams simulated telemetry
+// over MQTT or HTTP (selected by the TB_TRANSPORT env variable), and answers
+// server-side RPC commands sent by the Lab 2 server CLI — setLight (one-way)
+// and sayHelloWorld (two-way).
 package main
 
 import (
@@ -17,8 +19,10 @@ import (
 	"time"
 
 	"github.com/betty/iot-vit/internal/config"
+	"github.com/betty/iot-vit/internal/logcolor"
 	"github.com/betty/iot-vit/internal/provision"
 	"github.com/betty/iot-vit/internal/sensor"
+	"github.com/betty/iot-vit/internal/tbrpc"
 	"github.com/betty/iot-vit/internal/tokenstore"
 	"github.com/betty/iot-vit/internal/transport"
 )
@@ -149,6 +153,34 @@ func run(logger *slog.Logger, args []string) error {
 		sender = transport.NewHTTP(cfg.HTTPBaseURL, cfg.AccessToken)
 	}
 	defer sender.Close()
+
+	// Lab 2 · Bài tập 4: listen for server-side RPC. ThingsBoard delivers RPC
+	// over MQTT, so reuse the telemetry session when it is MQTT and open a
+	// dedicated MQTT connection when telemetry goes over HTTP.
+	// RPC lines get their own colored logger so they stand out between
+	// telemetry sends; color only when stderr is a real terminal.
+	rpcLogger := logger
+	if logcolor.IsTerminal(os.Stderr) {
+		rpcLogger = slog.New(slog.NewTextHandler(logcolor.Writer{Out: os.Stderr, Color: logcolor.BoldCyan}, nil))
+	}
+	rpcLogger = rpcLogger.With("component", "rpc")
+
+	var rpcListener *tbrpc.DeviceListener
+	if mqttSender != nil {
+		rpcListener, err = tbrpc.StartDeviceListenerOnClient(ctx, mqttSender.Client(), cfg.DeviceName, rpcLogger)
+	} else {
+		rpcListener, err = tbrpc.StartDeviceListener(ctx, tbrpc.DeviceListenerConfig{
+			Host:        cfg.MQTTHost,
+			Port:        cfg.MQTTPort,
+			DeviceName:  cfg.DeviceName,
+			AccessToken: cfg.AccessToken,
+		}, rpcLogger)
+	}
+	if err != nil {
+		return err
+	}
+	defer rpcListener.Close()
+	rpcLogger.Info("RPC listener started", "topic", tbrpc.DeviceRPCRequestTopic)
 
 	logger.Info("telemetry started", "transport", sender.Name(), "interval", cfg.Interval.String())
 	sendLoop(ctx, logger.With("transport", sender.Name()), sender, cfg.Interval)

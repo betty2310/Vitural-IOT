@@ -2,24 +2,71 @@ package tbrpc
 
 import (
 	"encoding/json"
+	"io"
+	"log/slog"
+	"reflect"
 	"testing"
 )
 
-func TestExecuteDeviceCommandDoHello(t *testing.T) {
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func TestExecuteDeviceCommandSayHelloWorld(t *testing.T) {
 	got, err := ExecuteDeviceCommand(DeviceCommand{
-		Method: "doHello",
+		Method: "sayHelloWorld",
 		Params: json.RawMessage(`{}`),
-	})
+	}, "my-device-01", discardLogger())
 	if err != nil {
 		t.Fatalf("ExecuteDeviceCommand() error = %v", err)
 	}
-	if got != "hello world" {
-		t.Fatalf("ExecuteDeviceCommand() = %q, want hello world", got)
+	if got != "hello world from my-device-01" {
+		t.Fatalf("ExecuteDeviceCommand() = %q, want hello world from my-device-01", got)
+	}
+}
+
+func TestSayHelloWorldWithoutDeviceName(t *testing.T) {
+	if got := SayHelloWorld("  "); got != "hello world" {
+		t.Fatalf("SayHelloWorld(blank) = %q, want hello world", got)
+	}
+}
+
+func TestExecuteDeviceCommandSetLight(t *testing.T) {
+	tests := []struct {
+		params string
+		want   map[string]string
+	}{
+		{params: `true`, want: map[string]string{"light": "on"}},
+		{params: `false`, want: map[string]string{"light": "off"}},
+	}
+	for _, tt := range tests {
+		got, err := ExecuteDeviceCommand(DeviceCommand{
+			Method: "setLight",
+			Params: json.RawMessage(tt.params),
+		}, "my-device-01", discardLogger())
+		if err != nil {
+			t.Fatalf("ExecuteDeviceCommand(setLight %s) error = %v", tt.params, err)
+		}
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Fatalf("ExecuteDeviceCommand(setLight %s) = %v, want %v", tt.params, got, tt.want)
+		}
+	}
+}
+
+func TestExecuteDeviceCommandSetLightRejectsBadParams(t *testing.T) {
+	for _, params := range []string{`"yes"`, `{}`, ``} {
+		_, err := ExecuteDeviceCommand(DeviceCommand{
+			Method: "setLight",
+			Params: json.RawMessage(params),
+		}, "my-device-01", discardLogger())
+		if err == nil {
+			t.Fatalf("ExecuteDeviceCommand(setLight %s) error = nil, want bad params error", params)
+		}
 	}
 }
 
 func TestExecuteDeviceCommandRejectsUnknownMethod(t *testing.T) {
-	_, err := ExecuteDeviceCommand(DeviceCommand{Method: "setLight"})
+	_, err := ExecuteDeviceCommand(DeviceCommand{Method: "doReboot"}, "my-device-01", discardLogger())
 	if err == nil {
 		t.Fatal("ExecuteDeviceCommand() error = nil, want unknown method error")
 	}

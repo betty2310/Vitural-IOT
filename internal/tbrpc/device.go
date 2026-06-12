@@ -69,7 +69,7 @@ func StartDeviceListener(ctx context.Context, cfg DeviceListenerConfig, logger *
 	}
 
 	listener := &DeviceListener{client: client, disconnectOnClose: true}
-	if err := listener.subscribe(logger); err != nil {
+	if err := listener.subscribe(cfg.DeviceName, logger); err != nil {
 		client.Disconnect(250)
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func StartDeviceListener(ctx context.Context, cfg DeviceListenerConfig, logger *
 // StartDeviceListenerOnClient subscribes for server-side RPC on an existing
 // device MQTT session. Use this when telemetry is already using MQTT, because
 // ThingsBoard RPC delivery is tied to the active device session.
-func StartDeviceListenerOnClient(ctx context.Context, client mqtt.Client, logger *slog.Logger) (*DeviceListener, error) {
+func StartDeviceListenerOnClient(ctx context.Context, client mqtt.Client, deviceName string, logger *slog.Logger) (*DeviceListener, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -94,7 +94,7 @@ func StartDeviceListenerOnClient(ctx context.Context, client mqtt.Client, logger
 	}
 
 	listener := &DeviceListener{client: client}
-	if err := listener.subscribe(logger); err != nil {
+	if err := listener.subscribe(deviceName, logger); err != nil {
 		return nil, err
 	}
 
@@ -106,9 +106,9 @@ func StartDeviceListenerOnClient(ctx context.Context, client mqtt.Client, logger
 	return listener, nil
 }
 
-func (l *DeviceListener) subscribe(logger *slog.Logger) error {
+func (l *DeviceListener) subscribe(deviceName string, logger *slog.Logger) error {
 	handler := func(client mqtt.Client, msg mqtt.Message) {
-		handleDeviceRPCMessage(client, msg, logger)
+		handleDeviceRPCMessage(client, msg, deviceName, logger)
 	}
 	for _, topic := range []string{DeviceRPCRequestTopic, ShortRPCRequestTopic} {
 		if tok := l.client.Subscribe(topic, 0, handler); tok.Wait() && tok.Error() != nil {
@@ -126,7 +126,7 @@ func (l *DeviceListener) Close() {
 	l.client.Disconnect(250)
 }
 
-func handleDeviceRPCMessage(client mqtt.Client, msg mqtt.Message, logger *slog.Logger) {
+func handleDeviceRPCMessage(client mqtt.Client, msg mqtt.Message, deviceName string, logger *slog.Logger) {
 	requestID, responseTopic, ok := rpcRoute(msg.Topic())
 	if !ok {
 		logger.Warn("ignored RPC message on unexpected topic", "topic", msg.Topic())
@@ -152,7 +152,7 @@ func handleDeviceRPCMessage(client mqtt.Client, msg mqtt.Message, logger *slog.L
 		"params", string(cmd.Params),
 	)
 
-	response, err := ExecuteDeviceCommand(cmd)
+	response, err := ExecuteDeviceCommand(cmd, deviceName, logger)
 	if err != nil {
 		logger.Error("execute RPC command", "request_id", requestID, "method", cmd.Method, "error", err)
 		response = map[string]string{"error": err.Error()}
@@ -188,16 +188,44 @@ func publishRPCResponse(client mqtt.Client, requestID string, topic string, resp
 }
 
 // ExecuteDeviceCommand maps lab RPC method names to virtual device behavior.
-func ExecuteDeviceCommand(cmd DeviceCommand) (any, error) {
+// The logger stands in for real hardware: actions a physical device would
+// perform (GPIO, relay...) are logged to the device terminal instead.
+func ExecuteDeviceCommand(cmd DeviceCommand, deviceName string, logger *slog.Logger) (any, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	switch strings.TrimSpace(cmd.Method) {
-	case "doHello":
-		return DoHello(), nil
+	case "sayHelloWorld":
+		return SayHelloWorld(deviceName), nil
+	case "setLight":
+		return setLight(cmd.Params, logger)
 	default:
 		return nil, fmt.Errorf("unknown RPC method %q", cmd.Method)
 	}
 }
 
-// DoHello is the Lab 2 RPC action. Two-way RPC returns this value to the server.
-func DoHello() string {
-	return "hello world"
+// SayHelloWorld is the Lab 2 two-way RPC action: the server receives this
+// greeting, signed with the device name, as the RPC response.
+func SayHelloWorld(deviceName string) string {
+	deviceName = strings.TrimSpace(deviceName)
+	if deviceName == "" {
+		return "hello world"
+	}
+	return "hello world from " + deviceName
+}
+
+// setLight is the Lab 2 one-way RPC action: ThingsBoard delivers
+// {"method": "setLight", "params": true}; the virtual device logs the new
+// light state where a real device would drive a pin.
+func setLight(params json.RawMessage, logger *slog.Logger) (any, error) {
+	var on bool
+	if err := json.Unmarshal(params, &on); err != nil {
+		return nil, fmt.Errorf("setLight params must be true or false, got %s", string(params))
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	logger.Info("virtual light switched", "state", state)
+	return map[string]string{"light": state}, nil
 }
